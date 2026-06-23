@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>CerviGuard</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#00b45a" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<script>
+  // apply the saved theme before paint to avoid a flash of the wrong theme
+  (function(){ try { var t = localStorage.getItem("cerviguard_theme"); if (t) document.documentElement.dataset.theme = t; } catch(e){} })();
+</script>
+<style>
+  :root {
+    --bg: #f5f7fa; --card: #ffffff; --ink: #1a2336; --muted: #5a6678; --line: #e3e8ee;
+    --green: #00b45a; --orange: #ff8c00; --purple: #8c28e6; --red: #e60000;
+    --brand-navy: #0b2c4d; --brand-teal: #0a8587;
+    --shadow: 0 1px 2px rgba(16, 32, 46, 0.05);
+    --mono: "SF Mono", "JetBrains Mono", "Consolas", ui-monospace, monospace;
+  }
+  html[data-theme="dark"] {
+    --bg: #0f1620; --card: #18212e; --ink: #e6ebf2; --muted: #ffffff; --line: #2a3543;
+    --shadow: 0 1px 2px rgba(0,0,0,0.35);
+  }
+  html[data-theme="dark"] .statgrid > div { background: #1f2937; }
+  html[data-theme="dark"] .ob-input { background: #0f1620; color: var(--ink); }
+  html[data-theme="dark"] button.ghost,
+  html[data-theme="dark"] .ob-btn.ghost { background: var(--card); color: var(--ink); }
+  html[data-theme="dark"] .spin { border-color: #2a3543; border-top-color: var(--green); }
+  .iconbtn { border: 1px solid var(--line); background: var(--card); color: var(--ink);
+             border-radius: 8px; padding: 6px 9px; cursor: pointer; display: inline-flex; align-items: center; }
+  .iconbtn svg { width: 18px; height: 18px; display: block; }
+  .logo-img { height: 34px; width: auto; display: block; box-sizing: content-box; }
+  /* Logo: full-color wordmark (logo.png) in light mode; dark-recolored wordmark (logo-dark.png) in dark mode. No white background. */
+  #logoText, .ob-logo > span { display: none; }   /* text wordmark = fallback only (revealed by onerror) */
+  .logo-dark { display: none !important; }
+  html[data-theme="dark"] .logo-light { display: none !important; }
+  html[data-theme="dark"] .logo-dark { display: block !important; }
+  /* dark mode: keep the onboarding bullet text readable */
+  html[data-theme="dark"] .ob-step ul { color: #e6ebf2; }
+  * { box-sizing: border-box; margin: 0; padding: 0;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; }
+  /* clinical: numeric readouts in tabular monospace */
+  .metric .v, .timer .clock, .hscore, .statgrid b, #fps, #clock, .badge {
+    font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  /* clinical: small uppercase instrument labels */
+  .status .lbl, .metric .t, .timer .t, .stats .t, .trend h3, .zonelabel, .hlabel {
+    text-transform: uppercase; letter-spacing: 0.09em; }
+  body { background: var(--bg); color: var(--ink); padding: 16px; }
+  .app { max-width: 1500px; margin: 0 auto; }
+
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; flex-wrap: wrap; gap: 8px; }
+  .logo { font-size: 28px; font-weight: 800; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .logo .cervi { color: var(--green); }
+  .logo .sub { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+  .live { display: flex; align-items: center; gap: 14px; font-weight: 600; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #ccc; display: inline-block; }
+  .dot.on { background: var(--green); }
+
+  .grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px; }
+
+  .cam-wrap { position: relative; border-radius: 14px; overflow: hidden; background: #111; aspect-ratio: 4 / 3; }
+  .cam-wrap video, .cam-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  video { transform: scaleX(-1); }
+  #overlay { transform: scaleX(-1); }
+  .badge { position: absolute; top: 12px; left: 12px; background: rgba(20,20,20,.75); color: #fff;
+           padding: 6px 12px; border-radius: 10px; font-size: 13px; display: flex; align-items: center; gap: 8px; z-index: 3; }
+  .banner { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+            font-size: 22px; font-weight: 700; color: #fff; text-align: center; z-index: 4; padding: 20px; }
+  .banner.show { display: flex; }
+  .banner.away { background: rgba(120, 90, 20, .8); }
+  .banner.break { background: rgba(20, 120, 40, .85); }
+  .flash { animation: flash .6s ease; }
+  @keyframes flash { 0%,100% { box-shadow: var(--shadow);} 50% { box-shadow: 0 0 0 6px var(--red);} }
+
+  .status { border-radius: 12px; border: 1px solid var(--line); padding: 18px; text-align: center; margin-bottom: 16px; transition: background .3s; }
+  .status .lbl { font-size: 11px; font-weight: 700; opacity: .7; }
+  .status .big { font-size: 30px; font-weight: 800; margin: 4px 0; letter-spacing: .02em; }
+  .status .desc { font-size: 13px; opacity: .8; }
+
+  .cards { display: grid; gap: 12px; margin-bottom: 16px; }
+  .metric { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+            display: flex; align-items: center; gap: 14px; }
+  .metric .ic { width: 38px; height: 38px; border-radius: 50%; border: 2px solid; flex: none; }
+  .metric .t { font-size: 11px; color: var(--muted); font-weight: 700; }
+  .metric .v { font-size: 26px; font-weight: 700; }
+  .metric .s { font-size: 12px; color: var(--muted); margin-left: auto; text-align: right; }
+
+  .timer { text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .timer .t { font-size: 11px; font-weight: 700; color: var(--muted); }
+  .timer .clock { font-size: 42px; font-weight: 700; color: var(--ink); }
+  .timer .nb { font-size: 12px; color: var(--muted); }
+
+  .zonebar { height: 26px; border-radius: 8px; overflow: hidden; display: flex; margin-top: 10px; background:#eee; }
+  .zonebar > div { height: 100%; }
+  .zonelabel { font-size: 12px; color: var(--muted); margin-top: 6px; display:flex; justify-content:space-between; }
+
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  button { border: 1px solid var(--green); border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 600;
+           cursor: pointer; background: var(--green); color: #fff; transition: transform .05s, color .15s, border-color .15s; }
+  button:active { transform: scale(.98); }
+  button.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
+  button.ghost:hover { border-color: var(--green); color: var(--green); }
+
+  .trend h3 { font-size: 13px; color: var(--muted); letter-spacing: 1px; margin-bottom: 8px; }
+  #trend { width: 100%; height: 150px; display:block; }
+  .legend { display:flex; gap:18px; font-size:12px; margin-top:6px; }
+  .legend span::before { content:""; display:inline-block; width:14px; height:3px; margin-right:6px; vertical-align:middle; }
+  .legend .a::before { background: var(--green); }
+  .legend .f::before { background: var(--purple); }
+
+  /* stats panel */
+  .stats .t { font-size: 12px; font-weight:700; color: var(--muted); letter-spacing:.5px; margin-bottom:10px; }
+  .statgrid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .statgrid > div { background:#f7f9fb; border:1px solid var(--line); border-radius:10px; padding:12px; text-align:center; }
+  .statgrid b { font-size:24px; font-weight:700; display:block; }
+  .statgrid span { font-size:12px; color: var(--muted); }
+
+  /* health + history */
+  .hpanel { text-align:center; }
+  .hscore { font-size:54px; font-weight:800; line-height:1; }
+  .hlabel { font-size:13px; color: var(--muted); font-weight:700; margin-bottom:14px; }
+  .history { display:flex; align-items:flex-end; gap:8px; height:110px; }
+  .hbar { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; gap:4px; }
+  .hbar b { font-size:11px; color: var(--muted); }
+  .hfill { width:100%; border-radius:6px 6px 0 0; min-height:3px; }
+  .hbar span { font-size:10px; color: var(--muted); }
+  .hcaption { font-size:11px; color: var(--muted); margin-top:8px; }
+
+  /* overlays */
+  #loading { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction:column;
+             align-items: center; justify-content: center; z-index: 50; gap: 14px; }
+  .spin { width: 44px; height: 44px; border: 4px solid #ddd; border-top-color: var(--green);
+          border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loading .err { color: var(--red); max-width: 480px; text-align:center; font-size:14px; display:none; }
+
+  #onboard { position: fixed; inset: 0; background: var(--bg); z-index: 200; display: none;
+             align-items: center; justify-content: center; padding: 20px; overflow-y: auto; }
+  #onboard.show { display: flex; }
+  .ob-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
+             width: 100%; max-width: 460px; padding: 34px 30px; text-align: center; }
+  .ob-dots { display: flex; gap: 8px; justify-content: center; margin-bottom: 22px; }
+  .ob-dot { width: 9px; height: 9px; border-radius: 50%; background: #d7dde6; transition: all .2s; }
+  .ob-dot.on { background: var(--green); transform: scale(1.25); }
+  .ob-logo { font-size: 36px; font-weight: 800; }
+  .ob-logo .cervi { color: var(--green); }
+  .ob-logo-img { height: 64px; width: auto; max-width: 100%; display: block; margin: 0 auto 4px; }
+  .ob-emoji { display: flex; justify-content: center; margin-bottom: 4px; }
+  .ob-emoji svg { width: 42px; height: 42px; }
+  .ob-step h2 { margin: 10px 0 16px; }
+  .ob-step ul { text-align: left; margin: 0 auto; max-width: 360px; line-height: 1.9; color:#33405a; padding-left: 20px; }
+  .ob-img { width: 100%; border-radius: 10px; border: 1px solid var(--line); margin: 6px 0 14px; display: block;
+            cursor: zoom-in; transform-origin: center; transition: transform .4s cubic-bezier(.2,.7,.2,1), box-shadow .4s ease; }
+  /* Page 2: hover the posture image to zoom it and fade the surrounding text out; reverts on mouse-out */
+  .ob-img:hover { transform: scale(2.5); box-shadow: 0 14px 34px rgba(0,0,0,.28); position: relative; z-index: 5; }
+  .ob-step:has(.ob-img) .ob-emoji,
+  .ob-step:has(.ob-img) h2,
+  .ob-step:has(.ob-img) ul { transition: opacity .25s ease; }
+  .ob-step:has(.ob-img:hover) .ob-emoji,
+  .ob-step:has(.ob-img:hover) h2,
+  .ob-step:has(.ob-img:hover) ul { opacity: 0; }
+  .ob-lead { color: var(--brand-teal); font-weight: 600; margin: 8px 0 20px; }
+  .ob-input { width: 100%; padding: 13px 16px; font-size: 16px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; outline: none; }
+  .ob-input:focus { border-color: var(--green); }
+  .ob-btn { border: 1px solid var(--green); border-radius: 8px; padding: 12px 24px; font-size: 15px; font-weight: 600; cursor: pointer; background: var(--green); color: #fff; }
+  .ob-btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
+  #obLogin { background: var(--brand-teal); border-color: var(--brand-teal); }
+  .ob-tiny { font-size: 12px; color: var(--muted); margin-top: 14px; }
+  .ob-nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 24px; }
+
+  #screenOff { position: fixed; inset: 0; background: #000; color: #777; z-index: 100;
+               display: none; align-items: center; justify-content: center; text-align: center;
+               font-size: 26px; cursor: pointer; line-height: 1.5; padding: 20px; overflow-y: auto; }
+  #screenOff.show { display: flex; }
+  #screenOff small { font-size: 15px; color: #555; }
+  #screenOff.exercise { background: #0c1320; color: #e8ecf3; }
+  .exwrap { max-width: 560px; }
+  .extitle { font-size: 26px; font-weight: 800; color: #fff; }
+  .excount { font-size: 60px; font-weight: 800; color: var(--green); margin: 6px 0 18px; }
+  .exlist { text-align: left; display: grid; gap: 12px; }
+  .exrow { display: flex; gap: 14px; align-items: center; background: rgba(255,255,255,.06);
+           border-radius: 12px; padding: 12px 14px; }
+  .exrow span { font-size: 30px; }
+  .exrow b { display: block; font-size: 16px; }
+  .exrow i { font-style: normal; font-size: 13px; color: #aab4c5; }
+  .exhint { margin-top: 18px; font-size: 14px; color: #8893a5; }
+
+  #dimNote { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 60;
+             background: #1a2336; color: #fff; padding: 9px 18px; border-radius: 10px;
+             font-weight: 600; display: none; }
+  #dimNote.show { display: block; }
+
+  /* ---- "Open on another device" QR popup ---- */
+  .ob-link { background: none; border: none; color: var(--brand-teal); font-weight: 600;
+             font-size: 13px; cursor: pointer; margin-top: 16px; padding: 6px; text-decoration: underline; }
+  .qr-modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 300;
+              display: none; align-items: center; justify-content: center; padding: 20px; }
+  .qr-modal.show { display: flex; }
+  .qr-box { background: var(--card); color: var(--ink); border: 1px solid var(--line);
+            border-radius: 16px; padding: 26px 24px; max-width: 340px; width: 100%;
+            text-align: center; position: relative; box-shadow: var(--shadow); }
+  .qr-box h3 { margin-bottom: 16px; font-size: 18px; }
+  #qrCanvas { display: inline-block; padding: 12px; background: #fff; border-radius: 12px; line-height: 0; }
+  #qrCanvas img, #qrCanvas canvas { display: block; }
+  .qr-url { font-family: var(--mono); font-size: 12px; word-break: break-all; color: var(--muted); margin: 14px 0 4px; }
+  .qr-close { position: absolute; top: 8px; right: 12px; background: none; border: none; color: var(--ink);
+              width: auto; font-size: 26px; line-height: 1; cursor: pointer; padding: 4px; }
+
+  /* ---- responsive: phones & small tablets ---- */
+  html { -webkit-text-size-adjust: 100%; }
+  @media (max-width: 480px) {
+    body { padding: 10px;
+           padding-left: calc(10px + env(safe-area-inset-left));
+           padding-right: calc(10px + env(safe-area-inset-right));
+           padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+    .logo { font-size: 22px; }
+    .live { font-size: 12px; gap: 8px; }
+    .status .big { font-size: 26px; }
+    .timer .clock { font-size: 34px; }
+    .hscore { font-size: 44px; }
+    .metric { flex-wrap: wrap; }
+    .metric .v { font-size: 22px; }
+    .metric .s { margin-left: 0; width: 100%; text-align: left; }
+    .controls button { flex: 1 1 auto; }
+    .ob-card { padding: 26px 18px; }
+  }
+</style>
+</head>
+<body>
+<div id="loading">
+  <div class="spin"></div>
+  <div>Loading CerviGuard… (downloading AI models)</div>
+  <div class="err" id="errMsg"></div>
+</div>
+
+<!-- Onboarding wizard: sign in -> posture -> screen -> how it works -> app -->
+<div id="onboard">
+  <div class="ob-card">
+    <div class="ob-dots">
+      <span class="ob-dot on"></span><span class="ob-dot"></span><span class="ob-dot"></span><span class="ob-dot"></span>
+    </div>
+
+    <!-- Page 1: sign in -->
+    <section class="ob-step" data-step="0">
+      <div class="ob-logo">
+        <img class="ob-logo-img logo-light" src="logo.png" alt="CerviGuard"
+             onerror="var s=this.parentElement.querySelector('span'); this.remove(); if(s) s.style.display='inline'" />
+        <img class="ob-logo-img logo-dark" src="logo-dark.png" alt="CerviGuard" onerror="this.remove()" />
+        <span><span class="cervi">Cervi</span>Guard</span>
+      </div>
+      <p class="ob-lead">Sign in to begin your session</p>
+      <input id="obName" class="ob-input" type="text" placeholder="Your name" autocomplete="name" />
+      <button id="obLogin" class="ob-btn" style="width:100%">Sign in →</button>
+      <p class="ob-tiny">Your name is stored only on this device, to label your session data.</p>
+      <button type="button" id="qrOpen" class="ob-link">📱 Open on phone or iPad</button>
+    </section>
+
+    <!-- Page 2: correct sitting posture -->
+    <section class="ob-step" data-step="1" hidden>
+      <div class="ob-emoji"><svg viewBox="0 0 24 24" fill="none" stroke="#00b45a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="5" r="2.2"/><path d="M9 7.2V14h7"/><path d="M16 14v5"/><path d="M9 14l-3 5"/></svg></div>
+      <h2>Correct sitting posture</h2>
+      <img class="ob-img" src="posture-guide.jpg" alt="Correct vs incorrect sitting posture"
+           onerror="this.style.display='none'" />
+      <ul>
+        <li>Back straight, shoulders relaxed</li>
+        <li>Feet flat on the floor</li>
+        <li>Sit back fully in your chair</li>
+        <li>Ears roughly above your shoulders</li>
+      </ul>
+      <div class="ob-nav"><button class="ob-btn ghost ob-back">← Back</button><button class="ob-btn ob-next">Next →</button></div>
+    </section>
+
+    <!-- Page 3: screen distance & eye level -->
+    <section class="ob-step" data-step="2" hidden>
+      <div class="ob-emoji"><svg viewBox="0 0 24 24" fill="none" stroke="#00b45a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></svg></div>
+      <h2>Screen distance &amp; eye level</h2>
+      <ul>
+        <li>Sit about an arm's length away (≈ 50–70 cm)</li>
+        <li>Top of the screen at or just below eye level</li>
+        <li>Tilt the screen slightly back (10–20°)</li>
+        <li>Make sure your face is well lit</li>
+      </ul>
+      <div class="ob-nav"><button class="ob-btn ghost ob-back">← Back</button><button class="ob-btn ob-next">Next →</button></div>
+    </section>
+
+    <!-- Page 4: how it works -->
+    <section class="ob-step" data-step="3" hidden>
+      <div class="ob-emoji"><svg viewBox="0 0 24 24" fill="none" stroke="#00b45a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.5-6 4 13 2.5-7H21"/></svg></div>
+      <h2>How CerviGuard works</h2>
+      <ul>
+        <li>Press <b>C</b> (or “Calibrate”) while sitting upright</li>
+        <li>It measures your neck angle live from the webcam</li>
+        <li>If you stay slouched past halfway for 15 min, it beeps until you sit up</li>
+        <li>It records your posture stats and a neck-health score</li>
+      </ul>
+      <div class="ob-nav"><button class="ob-btn ghost ob-back">← Back</button><button id="obStart" class="ob-btn">Start →</button></div>
+    </section>
+  </div>
+</div>
+
+<div id="screenOff"><div>Screen dimmed<br><small>Press Z or X (or tap) to resume</small></div></div>
+<div id="dimNote"></div>
+
+<!-- "Open on another device" QR popup -->
+<div id="qrModal" class="qr-modal">
+  <div class="qr-box">
+    <button class="qr-close" id="qrClose" aria-label="Close">&times;</button>
+    <h3>Open on your phone or iPad</h3>
+    <div id="qrCanvas"></div>
+    <p class="qr-url" id="qrUrl"></p>
+    <p class="ob-tiny">Point your phone's camera at the code to open CerviGuard. The device must be able to reach this address.</p>
+  </div>
+</div>
+
+<div class="app">
+  <header>
+    <div class="logo" title="Refresh" role="button" tabindex="0" aria-label="Refresh CerviGuard">
+      <img id="logoImg" class="logo-img logo-light" src="logo.png" alt="CerviGuard"
+           onerror="this.remove(); document.getElementById('logoText').style.display='inline'" />
+      <img class="logo-img logo-dark" src="logo-dark.png" alt="CerviGuard" onerror="this.remove()" />
+      <span id="logoText"><span class="cervi">Cervi</span>Guard</span>
+    </div>
+    <div class="live">
+      <span id="userTag" style="font-weight:700;color:var(--green)"></span>
+      <span class="dot" id="liveDot"></span> <span id="fps">0 FPS</span> · <span id="clock">--:--:--</span>
+      <button id="qrHeaderBtn" class="iconbtn" title="Open on another device (QR)" aria-label="Show QR code"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3M14 14v3M17 17h4M21 14v3M14 21h7"/></svg></button>
+      <button id="themeBtn" class="iconbtn" title="Toggle dark / light theme" aria-label="Toggle theme"></button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- LEFT -->
+    <div>
+      <div class="panel" id="camPanel">
+        <div class="cam-wrap">
+          <video id="video" autoplay playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <div class="badge"><span class="dot" id="trackDot"></span><span id="trackTxt">Starting…</span></div>
+          <div class="banner away" id="awayBanner">USER AWAY — monitoring paused</div>
+        </div>
+        <div class="zonebar" id="zoneBar"></div>
+        <div class="zonelabel"><span>Session posture</span><span id="goodPct">Good 0%</span></div>
+        <div class="controls">
+          <button id="calBtn">Calibrate (C)</button>
+          <button class="ghost" id="z30">Rest → 30:00 (Z)</button>
+          <button class="ghost" id="x45">Rest → 45:00 (X)</button>
+          <button class="ghost" id="fsBtn">Fullscreen</button>
+        </div>
+      </div>
+
+      <div class="panel trend">
+        <h3>TREND</h3>
+        <canvas id="trend"></canvas>
+        <div class="legend"><span class="a">Neck angle</span><span class="f">Fatigue</span></div>
+      </div>
+    </div>
+
+    <!-- RIGHT -->
+    <div>
+      <div class="status" id="status">
+        <div class="lbl">STATUS</div>
+        <div class="big" id="statusBig">—</div>
+        <div class="desc" id="statusDesc">Press “Calibrate” while sitting upright</div>
+      </div>
+
+      <div class="cards">
+        <div class="metric">
+          <div class="ic" style="border-color:var(--green)"></div>
+          <div><div class="t">NECK ANGLE</div><div class="v" id="angleV">0°</div></div>
+          <div class="s" id="angleS">Tilt 0° · OK 0–15°</div>
+        </div>
+        <div class="metric">
+          <div class="ic" style="border-color:var(--orange)"></div>
+          <div><div class="t">NECK LOAD</div><div class="v" id="loadV">0.0 kg</div></div>
+          <div class="s">Recommend &lt; 15 kg</div>
+        </div>
+        <div class="metric">
+          <div class="ic" style="border-color:var(--purple)"></div>
+          <div><div class="t">FATIGUE SCORE</div><div class="v" id="fatV">0%</div></div>
+          <div class="s">Accumulated fatigue</div>
+        </div>
+      </div>
+
+      <div class="timer">
+        <div class="t">FATIGUE TIMER (active time)</div>
+        <div class="clock" id="clockBig">00:00</div>
+      </div>
+
+      <!-- STEP 7: usage statistics -->
+      <div class="panel stats">
+        <div class="t">SESSION STATISTICS</div>
+        <div class="statgrid">
+          <div><b id="stAvg">0°</b><span>Avg neck angle</span></div>
+          <div><b id="stPoor">0s</b><span>Time in poor posture</span></div>
+          <div><b id="stAlerts">0</b><span>Alerts given</span></div>
+          <div><b id="stOff">0</b><span>Screen-offs</span></div>
+        </div>
+      </div>
+
+      <!-- STEP 8: health score + daily/weekly comparison -->
+      <div class="panel hpanel">
+        <div class="hscore" id="hScore">--</div>
+        <div class="hlabel" id="hLabel">Neck Health Score</div>
+        <div class="history" id="history"></div>
+        <div class="hcaption">Daily health score — last 7 days</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="qrcode.min.js"></script>
+<script>
+  // "Open on another device" QR. Kept as a classic (non-module) script so it works
+  // immediately, independent of the MediaPipe module below.
+  (function(){
+    var modal = document.getElementById("qrModal");
+    var box   = document.getElementById("qrCanvas");
+    if (!modal || !box) return;
+    function show(){
+      box.innerHTML = "";
+      var url = location.href;
+      try {
+        new QRCode(box, { text: url, width: 220, height: 220,
+          colorDark: "#0b2c4d", colorLight: "#ffffff", correctLevel: QRCode.CorrectLevel.M });
+      } catch (e) { box.textContent = "QR unavailable"; }
+      document.getElementById("qrUrl").textContent = url;
+      modal.classList.add("show");
+    }
+    function hide(){ modal.classList.remove("show"); }
+    document.getElementById("qrClose").onclick = hide;
+    modal.addEventListener("click", function(e){ if (e.target === modal) hide(); });
+    var a = document.getElementById("qrOpen");      if (a) a.onclick = show;
+    var b = document.getElementById("qrHeaderBtn"); if (b) b.onclick = show;
+  })();
+</script>
+
+<script type="module">
+import { FaceLandmarker, PoseLandmarker, FilesetResolver }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.20";
+
+// ---------------- CONFIG ----------------
+const TH_CAUTION = 15, TH_RISK = 30, TH_HIGH = 45;
+const FATIGUE_MULT = 0.05, RECOVERY_MULT = 0.2, MAX_FATIGUE = 100;
+const ALERT_ANGLE = TH_RISK, ALERT_SUSTAIN = 15 * 60, FATIGUE_ALERT = 70, LATERAL_ALERT = 18;
+const BEEP_GAP = 3;   // seconds of silence between beeps once the alarm starts
+// Risk meter runs 0–60°; halfway (50%) = 30° = ALERT_ANGLE.
+// Beep starts after the meter stays past halfway for ALERT_SUSTAIN (15 min), then repeats: beep, pause 3 s.
+const ALERT_COOLDOWN = 10, BREAK_INTERVAL = 20 * 60, BREAK_DURATION = 20;
+const AWAY_SECONDS = 2, LOG_INTERVAL = 5, MIN_CALIB = 5, HISTORY = 120;
+const SCREEN_OFF_DELAY = 3;          // seconds before manual Z/X dim
+
+const EXERCISES = [
+  { emoji:"🧘", name:"Chin Tuck",        desc:"Pull your chin straight back (double-chin), hold 5 s × 3." },
+  { emoji:"💆", name:"Neck Side Stretch", desc:"Tilt your ear toward your shoulder, hold 10 s each side." },
+  { emoji:"🔄", name:"Shoulder Rolls",    desc:"Roll your shoulders backward slowly, 5 times." },
+  { emoji:"🙆", name:"Chest Opener",      desc:"Clasp hands behind your back and lift gently, hold 10 s." },
+  { emoji:"👀", name:"Eye Rest",          desc:"Look at something ~6 m away to relax your eyes." },
+];
+
+// ---------------- STATE ----------------
+let calibR = 0, calibEye = 0, isCalibrated = false;
+let smoothAngle = 0, smoothLat = 0, fatigue = 0, elapsed = 0;
+let histA = new Array(HISTORY).fill(0), histF = new Array(HISTORY).fill(0);
+let lastSeen = performance.now() / 1000, lastTime = performance.now() / 1000;
+let badStart = null, lastAlert = -1e9, flashUntil = 0, wasAlarming = false;
+let zoneTimes = { NORMAL: 0, CAUTION: 0, RISK: 0, HIGH: 0 };
+let maxFat = 0, lastLog = 0, fps = 0;
+let pendingCal = false;
+let userName = localStorage.getItem("cerviguard_user") || "";
+let screenOff = false, pendingScreenOff = false, screenOffStart = 0, autoCalReq = false;
+let lastBeep = 0;
+// session statistics (step 7)
+let sAngleSum = 0, sAngleSamples = 0, sAlertCount = 0, sScreenOffCount = 0;
+
+const ZONE_COL = { NORMAL:"#00b45a", CAUTION:"#ffc800", RISK:"#ff8c00", HIGH:"#e60000" };
+const DK = { NORMAL:"N", CAUTION:"C", RISK:"R", HIGH:"H" };
+
+// daily history (step 8) — persists across reloads, keyed by date
+let days = {};
+try { days = JSON.parse(localStorage.getItem("cerviguard_days")) || {}; } catch {}
+const today = new Date().toISOString().slice(0,10);
+let day = days[today] || { active:0, N:0, C:0, R:0, H:0, angleSum:0, angleSamples:0, alerts:0, screenOffs:0 };
+days[today] = day;
+let lastDaySave = 0;
+
+// persisted calibration
+try {
+  const saved = JSON.parse(localStorage.getItem("cerviguard_calib"));
+  if (saved && saved.R > MIN_CALIB && saved.eye > MIN_CALIB) {
+    calibR = saved.R; calibEye = saved.eye; isCalibrated = true;
+  }
+} catch {}
+
+// ---------------- DOM ----------------
+const $ = id => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), octx = overlay.getContext("2d");
+const trend = $("trend"), tctx = trend.getContext("2d");
+
+// ---------------- helpers ----------------
+function neckLoad(a){ a = Math.max(0, Math.min(a,60));
+  if (a<=15) return 5 + a/15*7;
+  if (a<=30) return 12 + (a-15)/15*6;
+  if (a<=45) return 18 + (a-30)/15*4;
+  return 22 + (a-45)/15*5;
+}
+let audioCtx = null;
+function beep(){
+  try {
+    audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(.25, audioCtx.currentTime);
+    o.start(); o.stop(audioCtx.currentTime + .25);
+  } catch {}
+}
+
+// Keep monitoring even in a background tab. requestAnimationFrame pauses when the
+// tab is hidden, so fall back to a timer (~5x/sec) while hidden.
+function scheduleNext(){
+  if (document.hidden) setTimeout(loop, 200);
+  else requestAnimationFrame(loop);
+}
+function fmtMin(s){ return s>=60 ? Math.floor(s/60)+"m "+Math.floor(s%60)+"s" : Math.floor(s)+"s"; }
+function scoreLabel(s){ return s>=80?"Excellent":s>=60?"Good":s>=40?"Fair":"Poor"; }
+function scoreColor(s){ return s>=80?"#00b45a":s>=60?"#ffc800":s>=40?"#ff8c00":"#e60000"; }
+function clamp(v){ return Math.max(0, Math.min(100, Math.round(v))); }
+function sessionScore(){
+  const total = zoneTimes.NORMAL+zoneTimes.CAUTION+zoneTimes.RISK+zoneTimes.HIGH;
+  const goodPct = total>0 ? zoneTimes.NORMAL/total*100 : 100;
+  const avg = sAngleSamples>0 ? sAngleSum/sAngleSamples : 0;
+  return clamp(100 - (100-goodPct)*0.5 - Math.max(0,avg-12) - Math.min(30, sAlertCount*3));
+}
+function dayScore(d){
+  const total = d.N+d.C+d.R+d.H;
+  const goodPct = total>0 ? d.N/total*100 : 100;
+  const avg = d.angleSamples>0 ? d.angleSum/d.angleSamples : 0;
+  return clamp(100 - (100-goodPct)*0.5 - Math.max(0,avg-12) - Math.min(30, d.alerts*3));
+}
+function saveDays(){ try { localStorage.setItem("cerviguard_days", JSON.stringify(days)); } catch {} }
+function exerciseHTML(rem){
+  const items = EXERCISES.map(e =>
+    `<div class="exrow"><span>${e.emoji}</span><div><b>${e.name}</b><i>${e.desc}</i></div></div>`).join("");
+  return `<div class="exwrap">
+    <div class="extitle">⏸ Rest &amp; Stretch</div>
+    <div class="excount">${rem}s</div>
+    <div class="exlist">${items}</div>
+    <div class="exhint">Screen returns automatically — please correct your posture.</div>
+  </div>`;
+}
+
+// ---------------- MediaPipe setup ----------------
+let faceLM, poseLM;
+try {
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.20/wasm");
+  faceLM = await FaceLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath:
+      "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+      delegate: "GPU" }, runningMode: "VIDEO", numFaces: 1 });
+  poseLM = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath:
+      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      delegate: "GPU" }, runningMode: "VIDEO", numPoses: 1 });
+
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 720, facingMode: "user" } });
+  video.srcObject = stream;
+  await new Promise(r => video.onloadeddata = r);
+  $("loading").style.display = "none";
+  // Show the wizard on a normal visit, but skip it when the user tapped the logo to refresh
+  let cerviRefresh = false;
+  try { cerviRefresh = sessionStorage.getItem("cervi_refresh") === "1"; if (cerviRefresh) sessionStorage.removeItem("cervi_refresh"); } catch (e) {}
+  if (!cerviRefresh) $("onboard").classList.add("show");    // sign-in / instructions wizard
+  scheduleNext();
+} catch (e) {
+  $("errMsg").style.display = "block";
+  $("errMsg").textContent = "Could not start: " + e.message +
+    "  — Make sure you allowed camera access and are opening this over http://localhost (not as a file).";
+  console.error(e);
+}
+
+// ---------------- main loop ----------------
+function loop(){
+  const now = performance.now() / 1000;
+  let dt = now - lastTime; lastTime = now; dt = Math.min(dt, 1.0);
+  fps = 0.9 * fps + 0.1 * (dt > 0 ? 1/dt : 0);
+
+  // manual dim transition (Z/X)
+  if (pendingScreenOff && (now - screenOffStart) >= SCREEN_OFF_DELAY){
+    screenOff = true; pendingScreenOff = false; sScreenOffCount++; day.screenOffs++;
+  }
+  // dim countdown note (manual)
+  if (pendingScreenOff){
+    const r = Math.max(0, Math.ceil(SCREEN_OFF_DELAY - (now - screenOffStart)));
+    $("dimNote").textContent = `Screen dimming in ${r}…`;
+    $("dimNote").classList.add("show");
+  } else $("dimNote").classList.remove("show");
+  // render screen-off / exercises (step 6) and pause processing
+  if (screenOff){
+    const so = $("screenOff");
+    so.className = "show";
+    so.innerHTML = "<div>Screen dimmed<br><small>Press Z or X (or tap) to resume</small></div>";
+    scheduleNext();
+    return;
+  }
+  $("screenOff").className = "";
+
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!document.hidden){ overlay.width = w; overlay.height = h; octx.clearRect(0,0,w,h); }
+
+  const ts = performance.now();
+  const fRes = faceLM.detectForVideo(video, ts);
+  const pRes = poseLM.detectForVideo(video, ts);
+  const present = fRes.faceLandmarks.length > 0 && pRes.landmarks.length > 0;
+
+  let load = 0;
+  if (present){
+    lastSeen = now;
+    const f = fRes.faceLandmarks[0], p = pRes.landmarks[0];
+    const nose = { x: f[1].x*w, y: f[1].y*h };
+    const le = { x: f[33].x*w, y: f[33].y*h };
+    const re = { x: f[263].x*w, y: f[263].y*h };
+    const ls = { x: p[11].x*w, y: p[11].y*h };
+    const rs = { x: p[12].x*w, y: p[12].y*h };
+    const pivot = { x: (ls.x+rs.x)/2, y: (ls.y+rs.y)/2 };
+
+    const dy = pivot.y - nose.y;
+    const dx = nose.x - pivot.x;
+    const eye = Math.hypot(le.x-re.x, le.y-re.y);
+
+    if (!document.hidden){
+      octx.strokeStyle = "#14dc78"; octx.lineWidth = 4;
+      octx.beginPath(); octx.moveTo(nose.x,nose.y); octx.lineTo(pivot.x,pivot.y); octx.stroke();
+      octx.fillStyle = "#ff0000"; octx.beginPath(); octx.arc(nose.x,nose.y,7,0,7); octx.fill();
+      octx.fillStyle = "#00b450"; octx.beginPath(); octx.arc(pivot.x,pivot.y,7,0,7); octx.fill();
+    }
+
+    const manualCal = pendingCal;
+    if (manualCal || autoCalReq){
+      if (dy > MIN_CALIB && eye > MIN_CALIB){
+        calibR = dy; calibEye = eye; isCalibrated = true; smoothLat = 0;
+        localStorage.setItem("cerviguard_calib", JSON.stringify({R:calibR, eye:calibEye}));
+        if (manualCal){   // full reset only on manual Calibrate (not Z/X wake)
+          elapsed = 0; fatigue = 0;
+          histA.fill(0); histF.fill(0);
+          zoneTimes = { NORMAL:0, CAUTION:0, RISK:0, HIGH:0 };
+          sAngleSum = 0; sAngleSamples = 0; sAlertCount = 0; sScreenOffCount = 0;
+        }
+      }
+      pendingCal = false; autoCalReq = false;
+    }
+
+    if (isCalibrated && calibEye > 0 && calibR > 0){
+      const scale = eye / calibEye;
+      let cos = (dy/scale) / calibR; cos = Math.max(-1, Math.min(1, cos));
+      const raw = Math.acos(cos) * 180/Math.PI;
+      smoothAngle = 0.15*raw + 0.85*smoothAngle;
+      const rawLat = Math.atan2(dx, Math.max(1,dy)) * 180/Math.PI;
+      smoothLat = 0.15*rawLat + 0.85*smoothLat;
+      load = neckLoad(smoothAngle);
+
+      if (smoothAngle > TH_CAUTION) fatigue += (smoothAngle-TH_CAUTION)*dt*FATIGUE_MULT;
+      else fatigue -= RECOVERY_MULT*dt;
+      fatigue = Math.max(0, Math.min(MAX_FATIGUE, fatigue));
+      maxFat = Math.max(maxFat, fatigue);
+    }
+  }
+
+  const away = (now - lastSeen) > AWAY_SECONDS;
+  const active = isCalibrated && present && !away;
+
+  if (active){
+    elapsed += dt; day.active += dt;
+    sAngleSum += smoothAngle; sAngleSamples++;
+    day.angleSum += smoothAngle; day.angleSamples++;
+  }
+
+  histA.push(smoothAngle); histF.push(fatigue);
+  if (histA.length > HISTORY) histA.shift();
+  if (histF.length > HISTORY) histF.shift();
+
+  // status
+  let status, desc, col, bg;
+  if (smoothAngle < TH_CAUTION){ status="NORMAL"; desc="Posture is in normal level"; col="#00733a"; bg="#b3edca"; }
+  else if (smoothAngle <= TH_RISK){ status="CAUTION"; desc="Posture is at early risk level"; col="#876700"; bg="#f0e09a"; }
+  else if (smoothAngle <= TH_HIGH){ status="RISK"; desc="Posture is at risk level"; col="#b85c0a"; bg="#ffd2a6"; }
+  else { status="HIGH RISK"; desc="Posture is at high risk level"; col="#ad0000"; bg="#ffbcbc"; }
+  const zKey = status === "HIGH RISK" ? "HIGH" : status;
+  if (active){ zoneTimes[zKey] += dt; day[DK[zKey]] += dt; }
+
+  // Beep once the risk meter stays more than halfway full (angle > 30°) for 15 minutes,
+  // then repeat (beep, pause 3 s) until the person returns to a normal sitting position (angle ≤ 30°).
+  if (active){
+    if (smoothAngle > ALERT_ANGLE){ if (badStart === null) badStart = now; }
+    else badStart = null;
+    const dur = badStart !== null ? now - badStart : 0;
+    const alarming = dur >= ALERT_SUSTAIN;
+
+    if (alarming){
+      if (!wasAlarming){ sAlertCount++; day.alerts++; }   // count once per episode
+      if (now - lastBeep >= BEEP_GAP){                      // beep, then pause 3 s, repeat
+        beep(); lastBeep = now;
+        $("camPanel").classList.add("flash");
+        setTimeout(()=>$("camPanel").classList.remove("flash"), 600);
+      }
+    }
+    wasAlarming = alarming;
+  } else { badStart = null; wasAlarming = false; }
+
+  // persist daily aggregates periodically
+  if (now - lastDaySave > 5){ saveDays(); lastDaySave = now; }
+
+  // ---- render ----
+  $("clock").textContent = new Date().toLocaleTimeString();
+  $("fps").textContent = fps.toFixed(0) + " FPS";
+  $("liveDot").className = "dot on";
+  $("trackDot").className = present ? "dot on" : "dot";
+  $("trackTxt").textContent = present ? "Tracking" : "No person";
+
+  const st = $("status"); st.style.background = bg; st.style.color = col;
+  $("statusBig").textContent = isCalibrated ? status : "—";
+  $("statusDesc").textContent = isCalibrated ? desc : "Press “Calibrate” while sitting upright";
+  $("angleV").textContent = Math.round(smoothAngle) + "°";
+  $("angleS").textContent = `Tilt ${Math.round(Math.abs(smoothLat))}° · OK 0–15°`;
+  $("loadV").textContent = load.toFixed(1) + " kg";
+  $("fatV").textContent = Math.round(fatigue) + "%";
+
+  const mm = String(Math.floor(elapsed/60)).padStart(2,"0");
+  const ss = String(Math.floor(elapsed%60)).padStart(2,"0");
+  $("clockBig").textContent = `${mm}:${ss}`;
+
+  $("awayBanner").classList.toggle("show", away && isCalibrated);
+
+  // stats (step 7)
+  const avgAngle = sAngleSamples>0 ? sAngleSum/sAngleSamples : 0;
+  const poorTime = zoneTimes.CAUTION + zoneTimes.RISK + zoneTimes.HIGH;
+  $("stAvg").textContent = Math.round(avgAngle) + "°";
+  $("stPoor").textContent = fmtMin(poorTime);
+  $("stAlerts").textContent = sAlertCount;
+  $("stOff").textContent = sScreenOffCount;
+
+  // health score + history (step 8)
+  const score = sessionScore();
+  $("hScore").textContent = score;
+  $("hScore").style.color = scoreColor(score);
+  $("hLabel").textContent = scoreLabel(score) + " — Neck Health Score";
+
+  if (!document.hidden){ drawZoneBar(); drawTrend(); drawHistory(); }
+  scheduleNext();
+}
+
+function drawZoneBar(){
+  const total = Object.values(zoneTimes).reduce((a,b)=>a+b,0);
+  const bar = $("zoneBar"); bar.innerHTML = "";
+  if (total > 0){
+    for (const k of ["NORMAL","CAUTION","RISK","HIGH"]){
+      const d = document.createElement("div");
+      d.style.width = (100*zoneTimes[k]/total) + "%";
+      d.style.background = ZONE_COL[k]; bar.appendChild(d);
+    }
+    $("goodPct").textContent = "Good " + Math.round(100*zoneTimes.NORMAL/total) + "%";
+  }
+}
+
+function drawTrend(){
+  const W = trend.width = trend.clientWidth, H = trend.height = 150;
+  tctx.clearRect(0,0,W,H);
+  const dk = document.documentElement.dataset.theme === "dark";
+  tctx.fillStyle = dk ? "#0f1620" : "#f8f8f8"; tctx.fillRect(0,0,W,H);
+  tctx.strokeStyle = dk ? "#2a3543" : "#e2e2e2";
+  for (let i=0;i<=4;i++){ const y=i*H/4; tctx.beginPath(); tctx.moveTo(0,y); tctx.lineTo(W,y); tctx.stroke(); }
+  const line = (arr,max,color)=>{
+    tctx.strokeStyle=color; tctx.lineWidth=2; tctx.beginPath();
+    for (let i=0;i<HISTORY;i++){
+      const x = i/(HISTORY-1)*W;
+      const y = H - Math.max(0,Math.min(max,arr[i]))/max*H;
+      i?tctx.lineTo(x,y):tctx.moveTo(x,y);
+    }
+    tctx.stroke();
+  };
+  line(histA, 60, "#00b45a");
+  line(histF, 100, "#8c28e6");
+}
+
+function drawHistory(){
+  const cont = $("history"); cont.innerHTML = "";
+  const keys = Object.keys(days).sort().slice(-7);
+  for (const k of keys){
+    const s = dayScore(days[k]);
+    const bar = document.createElement("div"); bar.className = "hbar";
+    const val = document.createElement("b"); val.textContent = s;
+    const fill = document.createElement("div"); fill.className = "hfill";
+    fill.style.height = s + "%"; fill.style.background = scoreColor(s);
+    const lab = document.createElement("span"); lab.textContent = k.slice(5); // MM-DD
+    bar.appendChild(val); bar.appendChild(fill); bar.appendChild(lab);
+    cont.appendChild(bar);
+  }
+}
+
+// ---------------- controls ----------------
+// ---- onboarding wizard (sign in -> posture -> screen -> how it works -> app) ----
+let obStep = 0;
+const obSteps = document.querySelectorAll(".ob-step");
+const obDots = document.querySelectorAll(".ob-dot");
+if (userName){ $("obName").value = userName; $("userTag").textContent = userName; }
+function obShow(n){
+  obStep = Math.max(0, Math.min(obSteps.length - 1, n));
+  obSteps.forEach(s => { s.hidden = (+s.dataset.step !== obStep); });
+  obDots.forEach((d,i) => d.classList.toggle("on", i === obStep));
+}
+$("obLogin").onclick = ()=>{
+  userName = $("obName").value.trim() || "Guest";
+  localStorage.setItem("cerviguard_user", userName);
+  $("userTag").textContent = userName;
+  if (audioCtx) audioCtx.resume();
+  obShow(1);
+};
+document.querySelectorAll(".ob-next").forEach(b => b.onclick = ()=> obShow(obStep + 1));
+document.querySelectorAll(".ob-back").forEach(b => b.onclick = ()=> obShow(obStep - 1));
+$("obStart").onclick = ()=> { $("onboard").classList.remove("show"); if (audioCtx) audioCtx.resume(); };
+obShow(0);
+
+// Tap the CerviGuard logo (top-left) to refresh. Flag it so the wizard is skipped on the
+// reload and you land straight back on the app with the clock still showing.
+function cerviRefreshNow(){ try { sessionStorage.setItem("cervi_refresh","1"); } catch(e){} location.reload(); }
+const logoEl = document.querySelector(".logo");
+if (logoEl){
+  logoEl.addEventListener("click", cerviRefreshNow);
+  logoEl.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); cerviRefreshNow(); } });
+}
+$("calBtn").onclick = ()=> { pendingCal = true; if (audioCtx) audioCtx.resume(); };
+
+function rest(minutes){
+  if (screenOff){ screenOff = false; pendingScreenOff = false; autoCalReq = true; }
+  else { elapsed = minutes*60; pendingScreenOff = true; screenOffStart = performance.now()/1000; if (audioCtx) audioCtx.resume(); }
+}
+$("z30").onclick = ()=> rest(30);
+$("x45").onclick = ()=> rest(45);
+$("screenOff").onclick = ()=> { screenOff = false; pendingScreenOff = false; };
+
+window.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (k === "c") pendingCal = true;
+  else if (k === "z") rest(30);
+  else if (k === "x") rest(45);
+});
+$("fsBtn").onclick = ()=> document.documentElement.requestFullscreen?.();
+
+// ---- dark / light theme toggle ----
+const MOON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`;
+const SUN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/></svg>`;
+function applyThemeIcon(){ $("themeBtn").innerHTML = document.documentElement.dataset.theme === "dark" ? SUN_SVG : MOON_SVG; }
+$("themeBtn").onclick = ()=>{
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("cerviguard_theme", next);
+  applyThemeIcon();
+};
+applyThemeIcon();
+window.addEventListener("beforeunload", saveDays);
+document.addEventListener("visibilitychange", ()=>{ if (document.hidden) saveDays(); });
+</script>
+<script>
+  // Register the service worker so the app becomes installable (PWA).
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(console.error));
+  }
+</script>
+</body>
+</html>
