@@ -2,7 +2,7 @@
 // Strategy: NETWORK-FIRST. Always fetch the latest file when online (so code
 // updates show immediately); fall back to the cache only when offline.
 // Note: the MediaPipe AI models load from a CDN, so the FIRST run needs internet.
-const CACHE = "cerviguard-v4";
+const CACHE = "cerviguard-v5";
 const ASSETS = [
   "./",
   "./index.html",
